@@ -1,2 +1,2 @@
 # <binary> <maximum size in bytes>
-build/os/kernel 342
+build/os/kernel 339

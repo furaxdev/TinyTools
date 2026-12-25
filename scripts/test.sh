@@ -1,7 +1,7 @@
 #!/bin/sh
 # Boots the kernel in QEMU and waits for the expected line on the serial port.
 cd "$(dirname "$0")/.." || exit 1
-expected="TinyTools OS"
+expected="MinimalOS"
 
 if ! command -v qemu-system-x86_64 >/dev/null; then
 	echo "ERREUR : qemu-system-x86_64 manque (apt-get install qemu-system-x86)" >&2

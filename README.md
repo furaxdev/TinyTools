@@ -3,7 +3,7 @@
 Collection d'outils, **un binaire par outil**, sans runtime partagé inutile.
 Objectif principal : **le moins d'octets possible**.
 
-Premier chantier : l'OS (`os/`), x86_64, C freestanding. Les outils (`tools/<nom>/`) viendront ensuite, un par un.
+Premier chantier : l’OS **MinimalOS** (`os/`), x86_64, C freestanding. Les outils (`tools/<nom>/`) viendront ensuite, un par un.
 
 ## Utilisation
 
@@ -24,13 +24,13 @@ make test   # budget + message attendu sur le port série
 
 Options (`size.mk`) : `-Os -ffreestanding -nostdlib -static -fno-pic`, sans tables de déroulement ni protection de pile ni CET, linker sans alignement de page (`-n`, `os/linker.ld`), puis `strip` sans symboles, `.comment`, `.note*`, `.eh_frame*` ni table des sections.
 
-## Fonctionnement de l'OS
+## Fonctionnement de MinimalOS
 
 - `os/boot.S` : en-tête Multiboot1, passage du mode 32 bits au mode long 64 bits (2 premiers Mio en identité), appel de `kmain`, puis `hlt`.
-- `os/kernel.c` : port série COM1 (115200 8N1), écran texte VGA, message `TinyTools OS`.
+- `os/kernel.c` : port série COM1 (115200 8N1), écran texte VGA, message `MinimalOS`.
 - Le code 64 bits est emballé dans un **ELF 32 bits**, format accepté par le chargeur Multiboot1 de QEMU (`-kernel`).
 
-## Taille actuelle : 342 octets
+## Taille actuelle : 339 octets
 
 | Élément | Octets |
 |---|---:|
@@ -39,9 +39,9 @@ Options (`size.mk`) : `-Os -ffreestanding -nostdlib -static -fno-pic`, sans tabl
 | Passage en mode long (`_start`) | 77 |
 | Pile, appel de `kmain`, arrêt | 13 |
 | `kmain` (série, VGA, message) | 125 |
-| Texte du message (`.rodata`) | 15 |
+| Texte du message (`.rodata`) | 12 |
 | GDT (`.data`) | 16 |
-| **Total** | **342** |
+| **Total** | **339** |
 
 Coût de chaque fonctionnalité, mesuré en la retirant seule (les coûts se recouvrent et ne s'additionnent pas) :
 

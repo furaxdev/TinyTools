@@ -1,4 +1,4 @@
-/* TinyTools OS: serial port and VGA text output, then halt (see boot.S). */
+/* MinimalOS: serial port and VGA text output, then halt (see boot.S). */
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -43,7 +43,7 @@ void kmain(void)
 	for (int i = 0; i < 80 * 25; i++)
 		vga[i] = 0x0720;	/* blank, grey on black */
 
-	for (const char *p = "TinyTools OS\r\n"; *p; p++) {
+	for (const char *p = "MinimalOS\r\n"; *p; p++) {
 		if (*p >= ' ')
 			*vga++ = 0x0700 | *p;
 		serial_putc(*p);
