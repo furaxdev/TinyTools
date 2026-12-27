@@ -28,7 +28,7 @@ static int cl, ct, cr = W, cb = H;	/* clip rectangle, screen coordinates */
 static struct app_header head[MAX_APPS];
 static struct win { u8 open, min, max; int x, y, w, h; } win[MAX_APPS], saved[MAX_APPS];
 static u8 z[MAX_APPS];		/* open windows, bottom first */
-static int apps, shown, menu;
+static int apps, shown, menu, dirty = 1;
 static u32 ticks;
 
 static inline void outb(u16 port, u8 v)
@@ -194,6 +194,9 @@ static const u8 shapes[] = {
 		20,21,2,13,1,6,  26,21,2,13,1,6, 0,0,0,					/* trash */
 	4,4,40,40,12,9,  15,15,18,18,5,1, 0,0,0,					/* app */
 	4,4,40,40,12,0,  11,13,13,8,3,1,  11,17,26,18,4,1, 0,0,0,			/* files */
+	4,4,40,40,20,2,  10,10,28,28,14,1,  13,13,22,22,11,0,  22,10,4,28,1,1,
+		10,22,28,4,1,1,  17,10,14,28,7,1,  20,13,8,22,4,0,  22,13,4,22,1,1,
+		13,22,22,4,1,1, 0,0,0,							/* web */
 };
 
 static void icon(int x, int y, int id, int size)
@@ -263,7 +266,12 @@ static void wallpaper(int theme)
 
 static void launch(int id);
 
-static Os os = { 0, 0, box, text, icon, launch };
+static void redraw(void)
+{
+	dirty = 1;
+}
+
+static Os os = { 0, 0, box, text, icon, launch, redraw };
 
 static void call(int n, int ev, int a, int b)
 {
@@ -698,7 +706,7 @@ static void mouse(const u8 *p)
 
 void kmain(const u32 *info)
 {
-	u8 packet[3], got = 0, minute = 0, dirty = 1;
+	u8 packet[3], got = 0, minute = 0;
 	u16 last = 0;
 
 	font_init();

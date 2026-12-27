@@ -23,7 +23,7 @@ enum { KEY_UP = 1, KEY_DOWN, KEY_LEFT, KEY_RIGHT };	/* '\b' = 8, '\n' = 10 */
 
 enum {	/* icons */
 	ICON_LOGO, ICON_FOLDER, ICON_TEXT, ICON_NOTES, ICON_CALC, ICON_PAINT,
-	ICON_SNAKE, ICON_SETTINGS, ICON_TRASH, ICON_APP, ICON_FILES,
+	ICON_SNAKE, ICON_SETTINGS, ICON_TRASH, ICON_APP, ICON_FILES, ICON_WEB,
 };
 
 /* Colours are 0xRRGGBB; a non-zero top byte is the opacity (0xAARRGGBB). */
@@ -35,6 +35,7 @@ typedef struct {
 	int (*text)(int x, int y, const char *s, u32 color);
 	void (*icon)(int x, int y, int icon, int size);
 	void (*launch)(int icon);	/* opens the app that has this icon */
+	void (*redraw)(void);		/* asks for EV_DRAW (after EV_TICK) */
 } Os;
 
 #define APP_RESIZABLE 1

@@ -9,11 +9,11 @@ empty :=
 space := $(empty) $(empty)
 # Each app is passed to the kernel as a Multiboot module.
 # Order of the desktop and taskbar icons; apps not listed come last.
-ORDER := files notes calc paint snake settings
+ORDER := files browser notes calc paint snake settings
 ALL := $(patsubst ../apps/%.c,%,$(wildcard ../apps/*.c))
 SORTED := $(filter $(ALL),$(ORDER)) $(filter-out $(ORDER),$(ALL))
 MODULES = $(subst $(space),$(comma),$(strip $(addprefix ../build/apps/,$(SORTED))))
-QEMUFLAGS := -serial mon:stdio -no-reboot -rtc base=localtime
+QEMUFLAGS := -serial mon:stdio -no-reboot -rtc base=localtime -nic user,model=rtl8139
 
 .PHONY: all run modules
 
