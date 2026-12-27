@@ -12,9 +12,9 @@ SECTIONS
 		/* Page tables and stack. Aligned here, not in an input section,
 		 * which would page-align the whole segment in the file. */
 		. = ALIGN(4096);
-		pml4 = .; . += 4096;
-		. += 3 * 4096;	/* PML4, PDPT, PD */
-		. += 4096;	/* stack */
+		pml4 = .; . += 6 * 4096;	/* PML4, PDPT, 4 page directories */
+		pd = pml4 + 2 * 4096;
+		. += 16384;	/* stack */
 		stack_top = .;
 	} :load
 	/DISCARD/ : { *(.comment) *(.note .note.*) *(.eh_frame*) }

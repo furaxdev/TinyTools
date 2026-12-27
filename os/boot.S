@@ -11,15 +11,25 @@
 _start:
 	cld				/* the C ABI requires DF=0 */
 
-	/* Identity-map the first 2 MiB (covers the kernel and VGA memory).
+	/* Identity-map the first 4 GiB with 2 MiB pages (RAM and framebuffer).
 	 * The tables live in .bss, zeroed by the loader. */
 	mov $pml4, %edi
 	mov %edi, %cr3
 	lea 0x1003(%edi), %eax		/* pdpt, present, writable */
 	mov %eax, (%edi)
-	add $0x10, %ah			/* pd, same flags */
-	mov %eax, 0x1000(%edi)
-	movb $0x83, 0x2000(%edi)	/* present, writable, 2 MiB page */
+	lea 0x5003(%edi), %eax		/* last page directory */
+	mov $4, %ecx
+1:	mov %eax, 0x0FF8(%edi, %ecx, 8)	/* pdpt[ecx - 1] */
+	sub $0x10, %ah			/* previous directory */
+	loop 1b
+
+	mov $pd, %edi
+	mov $0x83, %eax			/* present, writable, 2 MiB page */
+	mov $2048, %ecx
+2:	mov %eax, (%edi)
+	add $0x200000, %eax
+	add $8, %edi
+	loop 2b
 
 	mov %cr4, %eax
 	or $0x20, %al			/* PAE */
@@ -38,9 +48,8 @@ _start:
 	.code64
 long_mode:
 	mov $stack_top, %esp
-	call kmain
-1:	hlt				/* interrupts are off: the CPU stays here */
-	jmp 1b
+	mov %ebx, %edi			/* Multiboot information */
+	call kmain			/* never returns */
 
 	/* The unused null descriptor holds the GDT pointer. */
 	.section .data.gdt, "aw"
