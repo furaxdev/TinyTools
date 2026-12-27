@@ -26,7 +26,9 @@ class VM:
         self.apps = subprocess.check_output(
             ["make", "-s", "--no-print-directory", "-C", "os", "modules"],
             cwd=ROOT, text=True).split()
-        modules = ",".join(f"build/apps/{a}" for a in self.apps)
+        programs = sorted(p.stem for p in (ROOT / "programs").glob("*.c"))
+        modules = ",".join([f"build/apps/{a}" for a in self.apps] +
+                           [f"build/programs/{p}" for p in programs])
         self.proc = subprocess.Popen(
             [QEMU, "-display", "none", "-serial", f"file:{self.log}", "-no-reboot",
              "-qmp", "stdio", "-nic", f"{nic},model=rtl8139", "-kernel", "build/os/kernel", "-initrd", modules],
@@ -126,7 +128,8 @@ class Web(http.server.BaseHTTPRequestHandler):
 def type_text(vm, text):
     """Types on the AZERTY layout: qcodes name US key positions."""
     keys = {".": ("shift", "comma"), ":": ("dot",), "/": ("shift", "dot"),
-            "a": ("q",), "q": ("a",), "z": ("w",), "w": ("z",), "m": ("semicolon",)}
+            "a": ("q",), "q": ("a",), "z": ("w",), "w": ("z",), "m": ("semicolon",),
+            "|": ("spc",)}
     for c in text:
         vm.key("shift", c) if c.isdigit() else vm.key(*keys.get(c, (c,)))
 
@@ -216,11 +219,46 @@ def browser(vm, shot):
     server.shutdown()
 
 
+def terminal(vm, shot):
+    """Runs the Linux programs, and compares with what the host's Linux says."""
+    host = subprocess.run([ROOT / "build/programs/hello", "un", "deux"],
+                          capture_output=True, check=True, timeout=10).stdout
+    check(b"6 x 7 = 42" in host, "hello tourne sur le Linux de la machine de build")
+
+    def serial_has(text):
+        for _ in range(50):
+            if text in vm.log.read_bytes():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def command(line):
+        type_text(vm, line.replace(" ", "|"))
+        vm.key("ret")
+
+    vm.click(80 + vm.apps.index("terminal") * 48, H - 24)
+    command("hello un deux")
+    check(serial_has(host), "même sortie dans MinimalOS que sous Linux")
+    command("crash")
+    check(serial_has("Erreur de segmentation".encode()),
+          "programme fautif tué, noyau protégé")
+    command("loop")
+    check(serial_has(b"Ctrl+C"), "programme sans fin lancé")
+    vm.key("ctrl", "c")
+    check(serial_has(b"^C"), "arrêt par Ctrl+C")
+    command("hello un deux")
+    time.sleep(1)
+    check(vm.log.read_bytes().count(host) == 2, "le système survit aux trois cas")
+    vm.screen(shot and shot + ".term")
+    x, y, w, _ = geometry(vm, "terminal")
+    vm.click(x + w - 18, y + 16)
+
+
 def geometry(vm, app):
     """Initial window position and size, computed like the kernel does."""
     n = vm.apps.index(app)
     w, h = struct.unpack_from("<HH", (ROOT / "build/apps" / app).read_bytes())
-    return min(130 + n * 70, W - 8 - w), 40 + n * 44, w, h
+    return min(130 + n * 70, W - 8 - w), min(40 + n * 44, H - 88 - h), w, h
 
 
 def run(vm):
@@ -361,6 +399,7 @@ def run(vm):
     vm.screen(shot)
 
     browser(vm, shot)
+    terminal(vm, shot)
 
     # "Éteindre" in the start menu stops the machine.
     vm.click(26, H - 24)

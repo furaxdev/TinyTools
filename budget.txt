@@ -6,4 +6,8 @@ build/apps/notes 724
 build/apps/paint 576
 build/apps/settings 476
 build/apps/snake 1057
-build/os/kernel 12420
+build/apps/terminal 1522
+build/os/kernel 15116
+build/programs/crash 336
+build/programs/hello 501
+build/programs/loop 266
