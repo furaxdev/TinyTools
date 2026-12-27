@@ -3,75 +3,94 @@
 Collection d'outils, **un binaire par outil**, sans runtime partagé inutile.
 Objectif principal : **le moins d'octets possible**.
 
-Premier chantier : l’OS **MinimalOS** (`os/`), x86_64, C freestanding. Les outils (`tools/<nom>/`) viendront ensuite, un par un.
+Premier chantier : l’OS **MinimalOS** (`os/`), x86_64, C freestanding, avec son bureau et ses applications (`apps/`).
 
 ## Utilisation
 
 ```sh
-apt-get install clang binutils make qemu-system-x86   # outils de build et de test
+apt-get install clang binutils make qemu-system-x86 python3   # build et test
 make        # build
-make size   # tailles et budget
-make run    # démarre le noyau dans QEMU (Ctrl-A puis X pour quitter)
-make test   # budget + message attendu sur le port série
+make run    # ouvre MinimalOS dans une fenêtre QEMU
+make size   # tailles et budgets
+make test   # budgets + bureau piloté à la souris et au clavier
 ```
+
+Dans la fenêtre QEMU, cliquer pour capturer la souris, `Ctrl+Alt+G` pour la libérer.
+
+## Le bureau
+
+- Fond d'écran dessiné par le code (3 thèmes), icônes (double-clic), barre des tâches avec horloge et date, menu principal (redémarrer, éteindre).
+- Fenêtres : déplacer, réduire, agrandir (ou double-clic sur le titre), redimensionner par le coin, fermer.
+- Clavier **AZERTY**. La touche Windows ouvre le menu.
+
+| Application | Rôle |
+|---|---|
+| Fichiers | dossiers, corbeille, ouverture des fichiers texte |
+| Navigateur | pages web en HTTP, texte et liens |
+| Notes | éditeur, enregistre à chaque frappe |
+| Calculatrice | entiers |
+| Paint | dessin, 8 couleurs |
+| Snake | flèches |
+| Réglages | fond d'écran |
+
+### Limites actuelles
+
+- **Les fichiers sont en mémoire** : tout est perdu à l'extinction (pas de pilote de disque). 31 fichiers de 2 Kio au plus.
+- **Pas de HTTPS** : seuls les sites en HTTP s'ouvrent. Pas d'images, de CSS, de JavaScript ni de formulaires. Réglages réseau fixes de QEMU (pas de DHCP).
+- **Aucune protection** : les applications tournent en ring 0. Une application qui plante redémarre la machine, et le navigateur lit des données venues du réseau : ne pas s'en servir pour des sites douteux.
+- **QEMU** (ou Bochs) : affichage Bochs VBE et carte réseau RTL8139, pas testé sur du matériel réel.
+- Sans interruptions : le processeur tourne en boucle, même au repos.
+
+## Écrire une application
+
+```sh
+scripts/new-app.sh meteo   # crée apps/meteo.c
+make run                   # son icône apparaît sur le bureau
+```
+
+L'interface est dans `sdk/minimalos.h` : l'application reçoit des événements (`EV_DRAW`, `EV_KEY`, `EV_CLICK`…) et dessine avec `os->box`, `os->text` et `os->icon`. Chaque application est un binaire brut chargé comme module Multiboot, avec 2 Mio de mémoire à elle. 8 applications au plus. L'ordre des icônes est fixé par `ORDER` dans `os/Makefile`.
 
 ## Règles de mesure
 
-- La taille d'un binaire est la taille en octets (`stat -c %s`) du **fichier final** : `build/os/kernel` pour l'OS, en-têtes compris.
+- La taille d'un binaire est la taille en octets (`stat -c %s`) du **fichier final**, en-têtes compris.
 - `.bss` n'occupe aucun octet dans le fichier : affiché à part, non compté.
-- Chaque binaire a un maximum dans `budget.txt`. `scripts/size.sh` échoue en cas de dépassement, ou si un binaire n'a pas de budget. Le budget est égal à la taille actuelle : toute augmentation doit être décidée et justifiée ici.
+- Chaque binaire a un maximum dans `budget.txt`. `scripts/size.sh` échoue en cas de dépassement, ou si un binaire n'a pas de budget. Le budget est égal à la taille actuelle.
 - Référence : clang 18.1.3, GNU binutils 2.42 (Ubuntu 24.04). Une autre version peut donner d'autres tailles.
 
-Options (`size.mk`) : `-Os -ffreestanding -nostdlib -static -fno-pic`, sans tables de déroulement ni protection de pile ni CET, linker sans alignement de page (`-n`, `os/linker.ld`), puis `strip` sans symboles, `.comment`, `.note*`, `.eh_frame*` ni table des sections.
+Options (`size.mk`) : `-Os -ffreestanding -nostdlib -static -fno-pic -fno-builtin`, sans tables de déroulement ni protection de pile ni CET, linker sans alignement de page, puis (noyau) `strip` sans symboles ni table des sections.
 
-## Fonctionnement de MinimalOS
+## Tailles actuelles
 
-- `os/boot.S` : en-tête Multiboot1, passage du mode 32 bits au mode long 64 bits (2 premiers Mio en identité), appel de `kmain`, puis `hlt`.
-- `os/kernel.c` : port série COM1 (115200 8N1), écran texte VGA, message `MinimalOS`.
-- Le code 64 bits est emballé dans un **ELF 32 bits**, format accepté par le chargeur Multiboot1 de QEMU (`-kernel`).
+| Binaire | Octets |
+|---|---:|
+| `os/kernel` (noyau et bureau) | 12 420 |
+| `apps/browser` (pile réseau comprise) | 9 524 |
+| `apps/files` | 1 497 |
+| `apps/snake` | 1 057 |
+| `apps/calc` | 801 |
+| `apps/notes` | 724 |
+| `apps/paint` | 576 |
+| `apps/settings` | 476 |
+| **Total** | **27 075** |
 
-## Taille actuelle : 339 octets
+Coût dans le noyau (tailles des symboles) :
 
 | Élément | Octets |
 |---|---:|
-| En-têtes ELF32 (fichier et segment) | 84 |
-| En-tête Multiboot1 | 12 |
-| Passage en mode long (`_start`) | 77 |
-| Pile, appel de `kmain`, arrêt | 13 |
-| `kmain` (série, VGA, message) | 125 |
-| Texte du message (`.rodata`) | 12 |
-| GDT (`.data`) | 16 |
-| **Total** | **339** |
+| Police lissée Inter, 111 caractères (`font_data`) | 2 085 |
+| Curseur avec ombre | 384 |
+| Icônes vectorielles (données et tracé) | 653 |
+| Rectangles arrondis anticrénelés (`box`) | 649 |
+| Texte (`text`) | 543 |
+| Gestion des fenêtres, bureau, menu, entrées, démarrage (`kmain` et code intégré) | 7 075 |
 
-Coût de chaque fonctionnalité, mesuré en la retirant seule (les coûts se recouvrent et ne s'additionnent pas) :
+Jalon 1, pour mémoire : le noyau sans bureau faisait 339 octets. Clang donnait alors 11 octets de moins que GCC.
 
-| Sans… | Économie |
-|---|---:|
-| initialisation série (`serial_init`) | 41 |
-| émission série (`serial_putc`) | 14 |
-| effacement de l'écran | 24 |
-| tout l'affichage VGA | 49 |
-| message (la boucle d'affichage disparaît aussi) | 75 |
-
-Essais mesurés :
-
-| Essai | Résultat |
-|---|---|
-| GCC 13.3 au lieu de clang (`-Os`) | +11 octets |
-| Clang `-Oz` au lieu de `-Os` (mesuré avant les réductions) | +3 octets |
-| Initialisation série en table | +4 octets, rejeté |
-| Tables de pages adressées par registre | −3 octets, gardé |
-| Tables alignées dans le script de linker et non dans `boot.S` | évite environ 4 000 octets de remplissage |
+La police vient d'[Inter](https://github.com/rsms/inter), licence SIL OFL 1.1 (`os/font-LICENSE.txt`). `os/font.h` est généré par `scripts/genfont.py` et versionné.
 
 ## État d'avancement
 
 - [x] Jalon 1 : squelette, règles de taille, noyau minimal, test QEMU.
-- [ ] Jalon 2 : exécuter un premier programme Linux ELF statique (voir ci-dessous).
-
-### Pour le jalon 2
-
-- IDT et gestion des exceptions (une faute redémarre aujourd'hui la machine).
-- GDT avec segments utilisateur et TSS, passage en ring 3, `syscall`/`sysret`.
-- Gestion de la mémoire : carte mémoire Multiboot, allocation de pages, espace utilisateur.
-- Chargeur ELF64 (le programme de test fourni en module Multiboot, sans système de fichiers).
-- Premiers appels système : `write`, `exit`, `exit_group`.
+- [x] Bureau graphique, applications, kit, navigateur HTTP.
+- [ ] Jalon 2 : exécuter un premier programme Linux ELF statique (exceptions, ring 3, gestion mémoire, chargeur ELF64, premiers appels système).
+- [ ] Ensuite : disque et fichiers persistants.
