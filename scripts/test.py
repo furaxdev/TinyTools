@@ -3,7 +3,7 @@
 
 Usage: scripts/test.py [screenshot.ppm]
 """
-import json, os, shutil, struct, subprocess, sys, tempfile, time
+import http.server, json, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,7 +19,7 @@ def place(vm, app):
 
 
 class VM:
-    def __init__(self, tmp):
+    def __init__(self, tmp, nic="user"):
         self.tmp = Path(tmp)
         self.log = self.tmp / "serial"
         # The order of the modules gives the order of the icons.
@@ -29,7 +29,7 @@ class VM:
         modules = ",".join(f"build/apps/{a}" for a in self.apps)
         self.proc = subprocess.Popen(
             [QEMU, "-display", "none", "-serial", f"file:{self.log}", "-no-reboot",
-             "-qmp", "stdio", "-kernel", "build/os/kernel", "-initrd", modules],
+             "-qmp", "stdio", "-nic", f"{nic},model=rtl8139", "-kernel", "build/os/kernel", "-initrd", modules],
             cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.proc.stdout.readline()
         self.cmd("qmp_capabilities")
@@ -96,6 +96,124 @@ def main():
             run(vm)
         finally:
             vm.proc.kill()
+        dns(tmp)
+
+
+PAGES = {
+    "/": b"<title>t</title><h1>Page de test</h1><p>Bonjour &eacute; \xe2\x80\x99</p>"
+         b"<a href=next>Lien</a>" + b"<p>ligne</p>" * 400,
+    "/next": b"<h1>Seconde page</h1>",
+}
+asked = []
+
+
+class Web(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        asked.append(self.path)
+        if self.path == "/move":
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(PAGES.get(self.path, b"?"))
+
+    def log_message(self, *args):
+        pass
+
+
+def type_text(vm, text):
+    """Types on the AZERTY layout: qcodes name US key positions."""
+    keys = {".": ("shift", "comma"), ":": ("dot",), "/": ("shift", "dot"),
+            "a": ("q",), "q": ("a",), "z": ("w",), "w": ("z",), "m": ("semicolon",)}
+    for c in text:
+        vm.key("shift", c) if c.isdigit() else vm.key(*keys.get(c, (c,)))
+
+
+def fake_network(peer, seen):
+    """The whole network seen by the guest: gateway ARP and a DNS server."""
+    def read(n):
+        data = b""
+        while len(data) < n:
+            part = peer.recv(n - len(data))
+            if not part:
+                raise OSError
+            data += part
+        return data
+
+    def send(frame):
+        peer.sendall(struct.pack(">I", len(frame)) + frame)
+
+    gw = bytes.fromhex("525500000202")
+    try:
+        while True:
+            f = read(struct.unpack(">I", read(4))[0])
+            kind, p = f[12:14], f[14:]
+            if kind == b"\x08\x06" and p[7] == 1:
+                send(f[6:12] + gw + kind + p[:6] + b"\0\2" + gw + p[24:28] + p[8:18])
+            elif kind == b"\x08\x00" and p[9] == 17 and p[22:24] == b"\0\x35":
+                query = p[28:]
+                seen.append(query[12:-4])
+                # a CNAME, then the address: names as compression pointers
+                answer = (query[:2] + b"\x81\x80\0\1\0\2\0\0\0\0" + query[12:] +
+                          b"\xc0\x0c\0\5\0\1\0\0\0\x3c\0\4\1b\xc0\x0c" +
+                          b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4\x0a\0\2\x63")
+                udp = p[22:24] + p[20:22] + struct.pack(">HH", 8 + len(answer), 0)
+                ip = struct.pack(">BBHIBBH", 0x45, 0, 28 + len(answer), 0, 64, 17, 0)
+                send(f[6:12] + gw + kind + ip + p[16:20] + p[12:16] + udp + answer)
+            elif kind == b"\x08\x00" and p[9] == 6 and p[33] == 2:
+                seen.append(p[16:20])
+    except OSError:
+        pass
+
+
+def dns(tmp):
+    """A second machine, isolated: checks that a host name is resolved."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    vm = VM(tmp, f"socket,connect=127.0.0.1:{listener.getsockname()[1]}")
+    try:
+        seen = []
+        peer = listener.accept()[0]
+        threading.Thread(target=fake_network, args=(peer, seen), daemon=True).start()
+        time.sleep(2)
+        vm.click(80 + vm.apps.index("browser") * 48, H - 24)
+        x, y, _, _ = geometry(vm, "browser")
+        vm.click(x + 300, y + 32 + 20)
+        type_text(vm, "test.local")
+        vm.key("ret")
+        time.sleep(2)
+        check(seen[:2] == [b"\4test\5local\0", bytes((10, 0, 2, 99))],
+              f"résolution DNS puis connexion à l'adresse reçue ({seen[:2]})")
+    finally:
+        vm.proc.kill()
+
+
+def browser(vm, shot):
+    """Loads pages from a local server, seen as 10.0.2.2 by the guest."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Web)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    vm.click(80 + vm.apps.index("browser") * 48, H - 24)
+    x, y, w, h = geometry(vm, "browser")
+    y += 32
+    vm.click(x + 300, y + 20)
+    type_text(vm, f"10.0.2.2:{server.server_port}/move")
+    blank = vm.screen()
+    vm.key("ret")
+    time.sleep(2)
+    check(asked[:2] == ["/move", "/"], f"requête HTTP et redirection ({asked})")
+    px = vm.screen(shot and shot + ".web")
+    check(any(px(i, j) != blank(i, j) for i in range(x + 16, x + 200, 2)
+              for j in range(y + 50, y + 120, 2)), "page affichée")
+    for j in range(y + 60, y + 200):  # the link is the only blue underline
+        row = [i for i in range(x + 16, x + 80) if px(i, j) == 0x1D6FD0]
+        if len(row) > 15:
+            vm.click(row[len(row) // 2], j - 8)
+            break
+    time.sleep(2)
+    check(asked[-1] == "/next", f"clic sur un lien ({asked})")
+    vm.click(x + w - 18, y - 16)
+    server.shutdown()
 
 
 def geometry(vm, app):
@@ -241,6 +359,8 @@ def run(vm):
           "retour depuis la corbeille")
     vm.move(*task("calc"))                   # tooltip, for the screenshot
     vm.screen(shot)
+
+    browser(vm, shot)
 
     # "Éteindre" in the start menu stops the machine.
     vm.click(26, H - 24)
