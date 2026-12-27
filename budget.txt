@@ -1,2 +1,8 @@
 # <binary> <maximum size in bytes>
-build/os/kernel 339
+build/apps/calc 801
+build/apps/files 1497
+build/apps/notes 724
+build/apps/paint 576
+build/apps/settings 476
+build/apps/snake 1057
+build/os/kernel 12204
