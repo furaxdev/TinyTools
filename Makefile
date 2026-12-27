@@ -1,5 +1,5 @@
 # Builds os/, apps/ and, later, every tool in tools/<name>/.
-SUBDIRS := $(patsubst %/Makefile,%,$(wildcard os/Makefile apps/Makefile tools/*/Makefile))
+SUBDIRS := $(patsubst %/Makefile,%,$(wildcard os/Makefile apps/Makefile programs/Makefile tools/*/Makefile))
 
 .PHONY: all size run test clean $(SUBDIRS)
 
