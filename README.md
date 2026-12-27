@@ -12,7 +12,7 @@ apt-get install clang binutils make qemu-system-x86 python3   # build et test
 make        # build
 make run    # ouvre MinimalOS dans une fenêtre QEMU
 make size   # tailles et budgets
-make test   # budgets + bureau piloté à la souris et au clavier
+make test   # budgets + bureau, navigateur et programmes Linux dans QEMU
 ```
 
 Dans la fenêtre QEMU, cliquer pour capturer la souris, `Ctrl+Alt+G` pour la libérer.
@@ -26,6 +26,7 @@ Dans la fenêtre QEMU, cliquer pour capturer la souris, `Ctrl+Alt+G` pour la lib
 | Application | Rôle |
 |---|---|
 | Fichiers | dossiers, corbeille, ouverture des fichiers texte |
+| Terminal | lance les programmes Linux ; `help`, `ls`, `cat`, `clear` |
 | Navigateur | pages web en HTTP, texte et liens |
 | Notes | éditeur, enregistre à chaque frappe |
 | Calculatrice | entiers |
@@ -37,9 +38,25 @@ Dans la fenêtre QEMU, cliquer pour capturer la souris, `Ctrl+Alt+G` pour la lib
 
 - **Les fichiers sont en mémoire** : tout est perdu à l'extinction (pas de pilote de disque). 31 fichiers de 2 Kio au plus.
 - **Pas de HTTPS** : seuls les sites en HTTP s'ouvrent. Pas d'images, de CSS, de JavaScript ni de formulaires. Réglages réseau fixes de QEMU (pas de DHCP).
-- **Aucune protection** : les applications tournent en ring 0. Une application qui plante redémarre la machine, et le navigateur lit des données venues du réseau : ne pas s'en servir pour des sites douteux.
+- **Applications du kit sans protection** (les programmes Linux, eux, sont isolés) : elles tournent en ring 0. Une application qui plante redémarre la machine, et le navigateur lit des données venues du réseau : ne pas s'en servir pour des sites douteux.
 - **QEMU** (ou Bochs) : affichage Bochs VBE et carte réseau RTL8139, pas testé sur du matériel réel.
-- Sans interruptions : le processeur tourne en boucle, même au repos.
+- Le bureau n’utilise pas d’interruptions : le processeur tourne en boucle, même au repos.
+
+## Programmes Linux
+
+Le noyau exécute des binaires **ELF64 statiques Linux** non modifiés, en ring 3 : ils ne peuvent pas toucher au noyau. Dans le Terminal :
+
+```
+$ hello un deux    # arguments, SSE, brk
+$ crash            # écrit dans le noyau : tué (statut 139)
+$ loop             # Ctrl+C pour l'arrêter (statut 130)
+```
+
+Chaque `programs/<nom>.c` devient `build/programs/<nom>`, qui tourne aussi tel quel sous Linux (`make test` compare les deux sorties).
+
+Appels système gérés : `write`, `writev`, `brk`, `arch_prctl(SET_FS)`, `exit`, `exit_group`. Les autres répondent `ENOSYS` et sont signalés dans le Terminal.
+
+Limites : un programme à la fois, le bureau attend sa fin (sa sortie s'affiche alors) ; 4 Mio de mémoire à l'adresse `0x400000` ; pas de fichiers, d'entrée clavier, de processus ni de PIE. **Les programmes liés à la glibc ne marchent pas encore** (un essai s'arrête sur `set_tid_address`, `set_robust_list`, `rseq`, puis une erreur de segmentation).
 
 ## Écrire une application
 
@@ -48,7 +65,7 @@ scripts/new-app.sh meteo   # crée apps/meteo.c
 make run                   # son icône apparaît sur le bureau
 ```
 
-L'interface est dans `sdk/minimalos.h` : l'application reçoit des événements (`EV_DRAW`, `EV_KEY`, `EV_CLICK`…) et dessine avec `os->box`, `os->text` et `os->icon`. Chaque application est un binaire brut chargé comme module Multiboot, avec 2 Mio de mémoire à elle. 8 applications au plus. L'ordre des icônes est fixé par `ORDER` dans `os/Makefile`.
+L'interface est dans `sdk/minimalos.h` : l'application reçoit des événements (`EV_DRAW`, `EV_KEY`, `EV_CLICK`…) et dessine avec `os->box`, `os->text` et `os->icon`. Chaque application est un binaire brut chargé comme module Multiboot, avec 2 Mio de mémoire à elle. 12 applications au plus. L'ordre des icônes est fixé par `ORDER` dans `os/Makefile`.
 
 ## Règles de mesure
 
@@ -63,15 +80,17 @@ Options (`size.mk`) : `-Os -ffreestanding -nostdlib -static -fno-pic -fno-builti
 
 | Binaire | Octets |
 |---|---:|
-| `os/kernel` (noyau et bureau) | 12 420 |
+| `os/kernel` (noyau, bureau, programmes Linux) | 15 116 |
 | `apps/browser` (pile réseau comprise) | 9 524 |
+| `apps/terminal` | 1 522 |
 | `apps/files` | 1 497 |
 | `apps/snake` | 1 057 |
 | `apps/calc` | 801 |
 | `apps/notes` | 724 |
 | `apps/paint` | 576 |
 | `apps/settings` | 476 |
-| **Total** | **27 075** |
+| **Total système** | **31 293** |
+| `programs/hello`, `crash`, `loop` (programmes de test) | 501, 336, 266 |
 
 Coût dans le noyau (tailles des symboles) :
 
@@ -79,10 +98,15 @@ Coût dans le noyau (tailles des symboles) :
 |---|---:|
 | Police lissée Inter, 111 caractères (`font_data`) | 2 085 |
 | Curseur avec ombre | 384 |
-| Icônes vectorielles (données et tracé) | 653 |
+| Icônes vectorielles (données et tracé) | 698 |
 | Rectangles arrondis anticrénelés (`box`) | 649 |
 | Texte (`text`) | 543 |
-| Gestion des fenêtres, bureau, menu, entrées, démarrage (`kmain` et code intégré) | 7 075 |
+| Gestion des fenêtres, bureau, menu, entrées, démarrage (`kmain` et code intégré) | 7 126 |
+| Jalon 2 en tout (12 420 → 15 116) | **2 696** |
+| dont lancement et chargeur ELF (`linux_run`) | 814 |
+| dont appels système (`linux_call`) | 614 |
+| dont préparation des exceptions, `syscall`, SSE (`linux_init`) | 326 |
+| dont liste des programmes (`linux_add`) | 227 |
 
 Jalon 1, pour mémoire : le noyau sans bureau faisait 339 octets. Clang donnait alors 11 octets de moins que GCC.
 
@@ -92,5 +116,6 @@ La police vient d'[Inter](https://github.com/rsms/inter), licence SIL OFL 1.1 (`
 
 - [x] Jalon 1 : squelette, règles de taille, noyau minimal, test QEMU.
 - [x] Bureau graphique, applications, kit, navigateur HTTP.
-- [ ] Jalon 2 : exécuter un premier programme Linux ELF statique (exceptions, ring 3, gestion mémoire, chargeur ELF64, premiers appels système).
+- [x] Jalon 2 : programmes Linux ELF statiques (exceptions, ring 3, chargeur ELF64, premiers appels système).
+- [ ] Jalon 3 : programmes liés à une libc (auxv, TLS, `mmap`, fichiers, entrée clavier).
 - [ ] Ensuite : disque et fichiers persistants.
