@@ -4,7 +4,7 @@ CC := clang
 SIZE_CFLAGS := -Os -ffreestanding -nostdlib -static -fno-pic -fno-pie \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector \
 	-fcf-protection=none -ffunction-sections -fdata-sections \
-	-Wall -Wextra -Werror
+	-fno-builtin -Wall -Wextra -Werror
 
 # -n: no page alignment between sections. One RWX segment is intentional.
 SIZE_LDFLAGS := -Wl,-n -Wl,--gc-sections -Wl,--build-id=none \
