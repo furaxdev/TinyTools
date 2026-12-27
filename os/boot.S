@@ -47,16 +47,23 @@ _start:
 
 	.code64
 long_mode:
+	mov $0x10, %eax
+	mov %eax, %ss
 	mov $stack_top, %esp
 	mov %ebx, %edi			/* Multiboot information */
 	call kmain			/* never returns */
 
 	/* The unused null descriptor holds the GDT pointer. */
 	.section .data.gdt, "aw"
+	.globl gdt
 gdt:
-	.word 15			/* limit */
+	.word 7 * 8 - 1			/* limit */
 	.long gdt			/* base */
 	.word 0
-	.quad 0x00209A0000000000	/* 0x08: 64-bit code */
+	.quad 0x00209A0000000000	/* 0x08: kernel code, 64-bit */
+	.quad 0x0000920000000000	/* 0x10: kernel data */
+	.quad 0x0000F20000000000	/* 0x18: user data */
+	.quad 0x0020FA0000000000	/* 0x20: user code, 64-bit */
+	.quad 0, 0			/* 0x28: TSS, filled by linux_init */
 
 	.section .note.GNU-stack, "", @progbits

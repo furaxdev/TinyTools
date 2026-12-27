@@ -23,7 +23,7 @@ enum { KEY_UP = 1, KEY_DOWN, KEY_LEFT, KEY_RIGHT };	/* '\b' = 8, '\n' = 10 */
 
 enum {	/* icons */
 	ICON_LOGO, ICON_FOLDER, ICON_TEXT, ICON_NOTES, ICON_CALC, ICON_PAINT,
-	ICON_SNAKE, ICON_SETTINGS, ICON_TRASH, ICON_APP, ICON_FILES, ICON_WEB,
+	ICON_SNAKE, ICON_SETTINGS, ICON_TRASH, ICON_APP, ICON_FILES, ICON_WEB, ICON_TERMINAL,
 };
 
 /* Colours are 0xRRGGBB; a non-zero top byte is the opacity (0xAARRGGBB). */
@@ -36,6 +36,8 @@ typedef struct {
 	void (*icon)(int x, int y, int icon, int size);
 	void (*launch)(int icon);	/* opens the app that has this icon */
 	void (*redraw)(void);		/* asks for EV_DRAW (after EV_TICK) */
+	/* runs a Linux program ("name args"): exit status, or -1 */
+	int (*run)(const char *command);
 } Os;
 
 #define APP_RESIZABLE 1
@@ -61,6 +63,9 @@ struct shared {
 	int folder;		/* folder shown by the file manager */
 	int file;		/* file open in the editor, 0 if none */
 	struct node node[FILES];
+	int con_len;		/* terminal output */
+	char con[4096];
+	char programs[256];	/* names of the Linux programs */
 };
 
 #define SHARED ((struct shared *)0x1800000)
@@ -82,6 +87,19 @@ static inline int fs_new(int parent, int dir, const char *name)
 		return i;
 	}
 	return 0;
+}
+
+/* Appends to the terminal output, dropping the oldest half when it is full. */
+static inline void con_put(char c)
+{
+	struct shared *s = SHARED;
+
+	if (s->con_len == sizeof s->con) {
+		for (int i = 0; i < s->con_len / 2; i++)
+			s->con[i] = s->con[i + s->con_len / 2];
+		s->con_len /= 2;
+	}
+	s->con[s->con_len++] = c;
 }
 
 /* Writes v in decimal at the end of buf (12 bytes) and returns its start. */

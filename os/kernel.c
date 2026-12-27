@@ -2,12 +2,14 @@
  * react to events (see sdk/minimalos.h). No interrupts, no protection. */
 #include "../sdk/minimalos.h"
 #include "font.h"
+#include "io.h"
+#include "linux.h"
 
 #define W 1024
 #define H 768
 #define PANEL 48		/* taskbar height */
 #define TITLE 32		/* title bar height */
-#define MAX_APPS 8
+#define MAX_APPS 12
 #define SLOT 0x200000u		/* memory of one app: 2 MiB */
 #define SLOTS 0x2000000u	/* physical address of the first app */
 #define APP_BASE 0x40000000ul	/* where the running app is mapped */
@@ -30,47 +32,6 @@ static struct win { u8 open, min, max; int x, y, w, h; } win[MAX_APPS], saved[MA
 static u8 z[MAX_APPS];		/* open windows, bottom first */
 static int apps, shown, menu, dirty = 1;
 static u32 ticks;
-
-static inline void outb(u16 port, u8 v)
-{
-	__asm__ volatile("outb %0, %1" : : "a"(v), "Nd"(port));
-}
-
-static inline u8 inb(u16 port)
-{
-	u8 v;
-	__asm__ volatile("inb %1, %0" : "=a"(v) : "Nd"(port));
-	return v;
-}
-
-static inline void outw(u16 port, u16 v)
-{
-	__asm__ volatile("outw %0, %1" : : "a"(v), "Nd"(port));
-}
-
-static inline void outl(u16 port, u32 v)
-{
-	__asm__ volatile("outl %0, %1" : : "a"(v), "Nd"(port));
-}
-
-static inline u32 inl(u16 port)
-{
-	u32 v;
-	__asm__ volatile("inl %1, %0" : "=a"(v) : "Nd"(port));
-	return v;
-}
-
-/* n is in bytes, rounded up to 8: qwords make screen copies much faster. */
-static void copy(void *dst, const void *src, unsigned long n)
-{
-	n = (n + 7) / 8;
-	__asm__ volatile("rep movsq" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
-}
-
-static void fill(u32 *dst, u32 v, unsigned long n)
-{
-	__asm__ volatile("rep stosl" : "+D"(dst), "+c"(n) : "a"(v) : "memory");
-}
 
 /* ---- serial port (boot message, used by the tests) ---- */
 
@@ -197,6 +158,8 @@ static const u8 shapes[] = {
 	4,4,40,40,20,2,  10,10,28,28,14,1,  13,13,22,22,11,0,  22,10,4,28,1,1,
 		10,22,28,4,1,1,  17,10,14,28,7,1,  20,13,8,22,4,0,  22,13,4,22,1,1,
 		13,22,22,4,1,1, 0,0,0,							/* web */
+	4,4,40,40,10,5,  11,14,4,4,1,7,  15,18,4,4,1,7,  19,22,4,4,1,7,
+		15,26,4,4,1,7,  11,30,4,4,1,7,  24,30,13,4,2,1, 0,0,0,			/* terminal */
 };
 
 static void icon(int x, int y, int id, int size)
@@ -271,7 +234,7 @@ static void redraw(void)
 	dirty = 1;
 }
 
-static Os os = { 0, 0, box, text, icon, launch, redraw };
+static Os os = { 0, 0, box, text, icon, launch, redraw, linux_run };
 
 static void call(int n, int ev, int a, int b)
 {
@@ -291,12 +254,21 @@ static void load_apps(const u32 *info)
 
 	if (!(info[0] & 8))	/* no module list */
 		return;
-	for (; apps < (int)info[5] && apps < MAX_APPS; apps++, m++) {
-		u8 *slot = (u8 *)(unsigned long)(SLOTS + apps * SLOT);
+	for (u32 i = 0; i < info[5]; i++, m++) {
+		const u8 *image = (const u8 *)(unsigned long)m->start;
 		struct win *w = &win[apps];
 
+		if (*(const u32 *)image == 0x464C457F) {	/* ELF: a program */
+			linux_add((const char *)(unsigned long)m->cmdline, image,
+				  m->end - m->start);
+			continue;
+		}
+		if (apps == MAX_APPS)
+			continue;
+		u8 *slot = (u8 *)(unsigned long)(SLOTS + apps * SLOT);
+
 		fill((u32 *)slot, 0, SLOT / 4);
-		copy(slot, (const void *)(unsigned long)m->start, m->end - m->start);
+		copy(slot, image, m->end - m->start);
 		copy(&head[apps], slot, sizeof head[apps]);
 		w->w = head[apps].w;
 		w->h = head[apps].h;
@@ -304,6 +276,9 @@ static void load_apps(const u32 *info)
 		if (w->x > W - 8 - w->w)	/* stay on screen */
 			w->x = W - 8 - w->w;
 		w->y = 40 + apps * 44;
+		if (w->y > H - PANEL - TITLE - 8 - w->h)
+			w->y = H - PANEL - TITLE - 8 - w->h;
+		apps++;
 	}
 }
 
@@ -713,6 +688,7 @@ void kmain(const u32 *info)
 	video_init();
 	fs_init();
 	load_apps(info);
+	linux_init();
 	ps2_write(0x64, 0xA8);		/* enable the mouse port */
 	ps2_write(0x64, 0xD4);		/* next byte goes to the mouse */
 	ps2_write(0x60, 0xF4);		/* start reporting */
